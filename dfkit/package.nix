@@ -36,7 +36,7 @@ let
 in
 rustPlatform.buildRustPackage {
   pname = "dfkit";
-  version = "0.2.2";
+  version = "0.2.3";
 
   inherit src;
   sourceRoot = "dfkit-src/dflive";

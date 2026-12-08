@@ -40,6 +40,16 @@ pkgs.testers.runNixOSTest {
         machine.fail("grep -q LUKS /tmp/keys.json.age")
         machine.fail("dflive keys -o /tmp/keys.json.age --recipient " + pub)  # never overwrites
         machine.succeed("age -d -i /root/examiner.key /tmp/keys.json.age > /tmp/doc.json")
+        # A post-quantum key of the examiner, opened with stock age.
+        machine.succeed("age-keygen -pq -o /root/examiner-pq.key 2>/dev/null")
+        pq = machine.succeed("age-keygen -y /root/examiner-pq.key").strip()
+        assert pq.startswith("age1pq1"), pq
+        machine.succeed(f"dflive keys -o /tmp/keys-pq.json.age --recipient {pq}")
+        machine.fail("grep -q LUKS /tmp/keys-pq.json.age")
+        machine.succeed("age -d -i /root/examiner-pq.key /tmp/keys-pq.json.age > /tmp/doc-pq.json")
+        machine.succeed("grep -q luks_headers /tmp/doc-pq.json")
+        machine.fail(f"dflive keys -o /tmp/keys-mixed.json.age --recipient {pq} --recipient {pub}")
+        machine.fail("test -e /tmp/keys-mixed.json.age")
         doc = json.loads(machine.succeed("cat /tmp/doc.json"))
         headers = {h["device"]: h for h in doc["details"]["luks_headers"]}
         for dev, name, version in [("/dev/vdb", "one", 1), ("/dev/vdc", "two", 2)]:

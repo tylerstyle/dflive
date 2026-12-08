@@ -234,22 +234,39 @@ pub fn collect() -> Value {
     })
 }
 
-/// The document, encrypted to `recipients` (age X25519 public keys) if any.
+/// One `--recipient`: an age post-quantum key (`age1pq1...`) or a classic
+/// X25519 key (`age1...`).
+// age 0.13 deprecates encrypting to X25519 keys (no protection against a
+// future quantum computer). Examiners' existing keys are of that kind, so
+// they stay accepted.
+#[allow(deprecated)]
+fn parse_recipient(r: &str) -> anyhow::Result<Box<dyn age::Recipient>> {
+    if r.starts_with("age1pq1") {
+        let key: age::pq::Recipient = r
+            .parse()
+            .map_err(|e| anyhow::anyhow!("not an age post-quantum public key: {r}: {e}"))?;
+        Ok(Box::new(key))
+    } else {
+        let key: age::x25519::Recipient = r
+            .parse()
+            .map_err(|e| anyhow::anyhow!("not an age public key: {r}: {e}"))?;
+        Ok(Box::new(key))
+    }
+}
+
+/// The document, encrypted to `recipients` (age public keys) if any. age
+/// refuses a mix of post-quantum and classic keys.
 pub fn seal(doc: &[u8], recipients: &[String]) -> anyhow::Result<Vec<u8>> {
     use std::io::Write;
     if recipients.is_empty() {
         return Ok(doc.to_vec());
     }
-    let parsed: Vec<age::x25519::Recipient> = recipients
+    let parsed: Vec<Box<dyn age::Recipient>> = recipients
         .iter()
-        .map(|r| {
-            r.parse()
-                .map_err(|e| anyhow::anyhow!("not an age X25519 public key: {r}: {e}"))
-        })
+        .map(|r| parse_recipient(r))
         .collect::<anyhow::Result<_>>()?;
-    let encryptor =
-        age::Encryptor::with_recipients(parsed.iter().map(|r| r as &dyn age::Recipient))
-            .map_err(|e| anyhow::anyhow!("age: {e}"))?;
+    let encryptor = age::Encryptor::with_recipients(parsed.iter().map(|r| r.as_ref()))
+        .map_err(|e| anyhow::anyhow!("age: {e}"))?;
     let mut out = Vec::new();
     let mut w = encryptor.wrap_output(&mut out)?;
     w.write_all(doc)?;
@@ -294,20 +311,38 @@ mod tests {
         );
     }
 
-    #[test]
-    fn sealed_documents_open_only_with_the_identity() {
+    fn open(sealed: &[u8], id: &dyn age::Identity) -> Result<Vec<u8>, age::DecryptError> {
         use std::io::Read;
+        let mut r = age::Decryptor::new(sealed)?.decrypt(std::iter::once(id))?;
+        let mut plain = Vec::new();
+        r.read_to_end(&mut plain).unwrap();
+        Ok(plain)
+    }
+
+    #[test]
+    #[allow(deprecated)] // classic X25519 keys stay accepted
+    fn sealed_documents_open_only_with_the_identity() {
         let id = age::x25519::Identity::generate();
         let sealed = seal(b"{\"secret\":1}", &[id.to_public().to_string()]).unwrap();
         assert!(!sealed.windows(6).any(|w| w == b"secret"));
-        let dec = age::Decryptor::new(&sealed[..]).unwrap();
-        let mut r = dec
-            .decrypt(std::iter::once(&id as &dyn age::Identity))
-            .unwrap();
-        let mut plain = Vec::new();
-        r.read_to_end(&mut plain).unwrap();
-        assert_eq!(plain, b"{\"secret\":1}");
+        assert_eq!(open(&sealed, &id).unwrap(), b"{\"secret\":1}");
+        assert!(open(&sealed, &age::x25519::Identity::generate()).is_err());
         assert!(seal(b"x", &["not-a-key".into()]).is_err());
         assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn post_quantum_recipients_are_accepted_but_not_mixed_with_classic_ones() {
+        let id = age::pq::Identity::generate();
+        let public = id.to_public().to_string();
+        assert!(public.starts_with("age1pq1"));
+        let sealed = seal(b"{\"secret\":1}", std::slice::from_ref(&public)).unwrap();
+        assert!(!sealed.windows(6).any(|w| w == b"secret"));
+        assert_eq!(open(&sealed, &id).unwrap(), b"{\"secret\":1}");
+        assert!(open(&sealed, &age::pq::Identity::generate()).is_err());
+        assert!(seal(b"x", &["age1pq1notakey".into()]).is_err());
+        let classic = age::x25519::Identity::generate().to_public().to_string();
+        assert!(seal(b"x", &[public, classic]).is_err());
     }
 }

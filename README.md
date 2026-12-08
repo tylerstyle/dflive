@@ -66,7 +66,10 @@ dflive keys -o /mnt/out/case/02-keys.json.age --recipient age1...   (the examine
 ```
 
 The document is encrypted to the recipient before it is written, so the key
-material never lies in plain text on the stick. `--plaintext` writes it
+material never lies in plain text on the stick. A recipient is a post-quantum
+key (`age1pq1...`, from `age-keygen -pq`, age 1.3 or newer on the examiner's
+side) or a classic X25519 key (`age1...`); age does not allow both kinds for
+one file. `--plaintext` writes it
 unencrypted when no examiner key is at hand.
 
 ## `dflive mem`
